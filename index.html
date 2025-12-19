@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0">
+    <title>RCO Messenger</title>
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        .active-scale:active { transform: scale(0.95); }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 font-sans p-4 pb-20">
+    <div id="app" class="max-w-md mx-auto">
+        <!-- Header -->
+        <header class="flex items-center justify-between mb-6">
+            <div>
+                <h1 class="text-2xl font-bold text-indigo-700">RCO Messenger</h1>
+                <p id="current-date" class="text-sm text-slate-500 flex items-center gap-1"></p>
+            </div>
+            <div class="bg-indigo-100 p-2 rounded-full text-indigo-600">
+                <i data-lucide="smartphone"></i>
+            </div>
+        </header>
+
+        <!-- Status Card -->
+        <div id="status-card" class="rounded-2xl p-6 mb-6 shadow-sm border bg-white border-slate-200">
+            <div class="flex items-start justify-between">
+                <div>
+                    <h2 class="text-lg font-semibold mb-1">Current Schedule</h2>
+                    <p id="status-label" class="text-slate-500 text-sm">Loading schedule...</p>
+                </div>
+                <div id="status-icon"></div>
+            </div>
+            <div id="action-container" class="mt-4 hidden">
+                <button id="main-send-btn" class="w-full bg-white text-indigo-600 font-bold py-3 rounded-xl flex items-center justify-center gap-2 active-scale transition-transform border border-indigo-100">
+                    <i data-lucide="send" class="w-4 h-4"></i>
+                    <span>Send Reminder</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Mode Toggle -->
+        <div class="bg-slate-200 p-1 rounded-xl flex mb-6">
+            <button id="toggle-sms" class="flex-1 py-2 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all bg-white shadow-sm text-indigo-600">
+                <i data-lucide="smartphone" class="w-4 h-4"></i> SMS
+            </button>
+            <button id="toggle-messenger" class="flex-1 py-2 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all text-slate-600">
+                <i data-lucide="message-circle" class="w-4 h-4"></i> Messenger
+            </button>
+        </div>
+
+        <!-- Groups -->
+        <div id="groups-container" class="space-y-6"></div>
+
+        <!-- Add Contact Form -->
+        <div class="mt-8 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+            <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">
+                <i data-lucide="plus" class="text-indigo-600 w-5 h-5"></i>
+                Add New Contact
+            </h3>
+            <div class="space-y-3">
+                <input id="in-name" type="text" placeholder="Contact Name" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 outline-none">
+                <input id="in-phone" type="tel" placeholder="Phone Number / ID" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 outline-none">
+                <select id="in-group" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 focus:ring-2 focus:ring-indigo-500 outline-none">
+                    <option value="T1_15TH">Group: T1_15TH (10th Day)</option>
+                    <option value="T1_END">Group: T1_END (25th Day)</option>
+                </select>
+                <button id="add-btn" class="w-full bg-indigo-600 text-white font-bold py-3 rounded-xl active-scale transition-transform">
+                    Add to Group
+                </button>
+            </div>
+        </div>
+
+        <footer class="mt-8 text-center text-slate-400 text-xs px-4">
+            <p class="mb-2">To install on home screen:</p>
+            <p>iOS: Tap <b>Share</b> then "Add to Home Screen"</p>
+            <p>Android: Tap <b>Menu</b> then "Install App"</p>
+        </footer>
+    </div>
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Constants
+        const REPORT_MESSAGE = "Please send your report to the RCO today, thank you.";
+        const appId = 'report-reminder-app';
+        const firebaseConfig = JSON.parse(window.__firebase_config || '{}');
+        
+        // App State
+        let state = {
+            groups: { T1_15TH: [], T1_END: [] },
+            messageMode: 'SMS',
+            user: null
+        };
+
+        // Initialize Firebase
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        // UI Refresh Function
+        function render() {
+            // Update Date
+            const now = new Date();
+            document.getElementById('current-date').innerText = now.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+
+            // Update Status Card
+            const day = now.getDate();
+            const statusCard = document.getElementById('status-card');
+            const statusLabel = document.getElementById('status-label');
+            const statusIcon = document.getElementById('status-icon');
+            const actionContainer = document.getElementById('action-container');
+            const mainSendBtn = document.getElementById('main-send-btn');
+
+            let activeGroup = null;
+            if (day === 10) activeGroup = 'T1_15TH';
+            else if (day === 25) activeGroup = 'T1_END';
+
+            if (activeGroup) {
+                statusCard.className = "rounded-2xl p-6 mb-6 shadow-sm border bg-indigo-600 text-white border-indigo-500";
+                statusLabel.innerText = `${day}th of Month Reminder Active`;
+                statusLabel.className = "text-indigo-100 text-sm";
+                statusIcon.innerHTML = `<i data-lucide="alert-circle" class="w-8 h-8 animate-pulse"></i>`;
+                actionContainer.classList.remove('hidden');
+                mainSendBtn.onclick = () => handleSend(activeGroup);
+            } else {
+                statusCard.className = "rounded-2xl p-6 mb-6 shadow-sm border bg-white border-slate-200";
+                let next = day < 10 ? "10th (T1_15TH)" : (day < 25 ? "25th (T1_END)" : "10th next month");
+                statusLabel.innerText = `Next due: ${next}`;
+                statusLabel.className = "text-slate-500 text-sm";
+                statusIcon.innerHTML = `<i data-lucide="check-circle-2" class="w-8 h-8 text-emerald-500"></i>`;
+                actionContainer.classList.add('hidden');
+            }
+
+            // Render Groups
+            const container = document.getElementById('groups-container');
+            container.innerHTML = '';
+            
+            Object.keys(state.groups).forEach(key => {
+                const groupData = state.groups[key];
+                const section = document.createElement('section');
+                section.className = "bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm";
+                
+                section.innerHTML = `
+                    <div class="bg-slate-50 px-4 py-3 border-b border-slate-200 flex justify-between items-center">
+                        <h3 class="font-bold text-slate-700 flex items-center gap-2 text-sm">
+                            <i data-lucide="users" class="w-4 h-4"></i> ${key}
+                            <span class="text-xs bg-slate-200 px-2 py-0.5 rounded-full">${groupData.length}</span>
+                        </h3>
+                        <button onclick="window.sendGroup('${key}')" ${groupData.length === 0 ? 'disabled' : ''} class="text-xs bg-indigo-100 text-indigo-700 px-3 py-1 rounded-lg font-semibold disabled:opacity-50">
+                            Send Now
+                        </button>
+                    </div>
+                    <div class="divide-y divide-slate-100">
+                        ${groupData.length === 0 ? '<div class="p-6 text-center text-slate-400 text-xs">No contacts.</div>' : ''}
+                        ${groupData.map(c => `
+                            <div class="p-3 flex justify-between items-center">
+                                <div>
+                                    <p class="font-medium text-sm text-slate-800">${c.name}</p>
+                                    <p class="text-[10px] text-slate-500">${c.phone}</p>
+                                </div>
+                                <button onclick="window.removeContact('${key}', ${c.id})" class="text-slate-300 hover:text-red-500 p-2">
+                                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                                </button>
+                            </div>
+                        `).join('')}
+                    </div>
+                `;
+                container.appendChild(section);
+            });
+
+            lucide.createIcons();
+        }
+
+        // Action Handlers
+        const handleSend = (groupKey) => {
+            const contacts = state.groups[groupKey];
+            if (!contacts.length) return;
+
+            if (state.messageMode === 'SMS') {
+                const numbers = contacts.map(c => c.phone).join(',');
+                const encodedMsg = encodeURIComponent(REPORT_MESSAGE);
+                window.location.href = `sms:${numbers}?body=${encodedMsg}`;
+            } else {
+                // Messenger approach: copy message + open m.me
+                const el = document.createElement('textarea');
+                el.value = REPORT_MESSAGE;
+                document.body.appendChild(el);
+                el.select();
+                document.execCommand('copy');
+                document.body.removeChild(el);
+                window.open('https://m.me/', '_blank');
+            }
+        };
+
+        window.sendGroup = handleSend;
+
+        window.removeContact = async (groupKey, id) => {
+            state.groups[groupKey] = state.groups[groupKey].filter(c => c.id !== id);
+            await saveToCloud();
+            render();
+        };
+
+        const saveToCloud = async () => {
+            if (!state.user) return;
+            const docRef = doc(db, 'artifacts', appId, 'users', state.user.uid, 'settings', 'contacts');
+            await setDoc(docRef, { groups: state.groups }, { merge: true });
+        };
+
+        // UI Events
+        document.getElementById('add-btn').onclick = async () => {
+            const name = document.getElementById('in-name').value;
+            const phone = document.getElementById('in-phone').value;
+            const group = document.getElementById('in-group').value;
+
+            if (!name || !phone) return;
+
+            state.groups[group].push({ id: Date.now(), name, phone });
+            document.getElementById('in-name').value = '';
+            document.getElementById('in-phone').value = '';
+            
+            await saveToCloud();
+            render();
+        };
+
+        document.getElementById('toggle-sms').onclick = () => {
+            state.messageMode = 'SMS';
+            document.getElementById('toggle-sms').className = "flex-1 py-2 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all bg-white shadow-sm text-indigo-600";
+            document.getElementById('toggle-messenger').className = "flex-1 py-2 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all text-slate-600";
+            render();
+        };
+
+        document.getElementById('toggle-messenger').onclick = () => {
+            state.messageMode = 'Messenger';
+            document.getElementById('toggle-messenger').className = "flex-1 py-2 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all bg-white shadow-sm text-blue-600";
+            document.getElementById('toggle-sms').className = "flex-1 py-2 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all text-slate-600";
+            render();
+        };
+
+        // Auth & Sync
+        const init = async () => {
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (e) { console.error(e); }
+
+            onAuthStateChanged(auth, (u) => {
+                state.user = u;
+                if (u) {
+                    const docRef = doc(db, 'artifacts', appId, 'users', u.uid, 'settings', 'contacts');
+                    onSnapshot(docRef, (snap) => {
+                        if (snap.exists()) {
+                            state.groups = snap.data().groups;
+                            render();
+                        }
+                    });
+                }
+                render();
+            });
+        };
+
+        init();
+        render();
+    </script>
+</body>
+</html>

@@ -1,0 +1,34 @@
+{
+  "appName": "RCO Messenger",
+  "version": "1.0.0",
+  "messageConfig": {
+    "defaultMessage": "Please send your report to the RCO today, thank you.",
+    "channels": ["SMS", "Facebook Messenger"]
+  },
+  "schedulingRules": [
+    {
+      "groupId": "T1_15TH",
+      "triggerDay": 10,
+      "description": "Reminder sent every 10th of the month"
+    },
+    {
+      "groupId": "T1_END",
+      "triggerDay": 25,
+      "description": "Reminder sent every 25th of the month"
+    }
+  ],
+  "dataStructure": {
+    "collectionPath": "artifacts/{appId}/users/{userId}/settings/contacts",
+    "schema": {
+      "groups": {
+        "T1_15TH": "Array<{id: number, name: string, phone: string}>",
+        "T1_END": "Array<{id: number, name: string, phone: string}>"
+      }
+    }
+  },
+  "pwaFeatures": {
+    "installable": true,
+    "standalone": true,
+    "themeColor": "#4f46e5"
+  }
+}
